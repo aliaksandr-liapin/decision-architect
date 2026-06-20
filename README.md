@@ -45,8 +45,75 @@ Fully serverless, Infrastructure-as-Code via **AWS CDK (TypeScript)**. See
 
 ## Quick start
 
-> Implementation in progress — see the [design doc](docs/plans/2026-06-19-decision-provenance-poc-design.md)
-> and the implementation plan in `docs/plans/`.
+### Prerequisites
+
+- **Node 20** (see [`.nvmrc`](.nvmrc); run `nvm use`) and **npm**.
+- For deploy only: an **AWS account + credentials**, a free **`DATA_GOV_API_KEY`**
+  (get one at [api.data.gov](https://api.data.gov/signup/)), and a Bedrock-enabled
+  **`MODEL_ID`** (the exact Claude model / inference-profile id is region-specific —
+  confirm it before use; many regions need the `us.anthropic.…` cross-region form).
+
+### Local dev / test
+
+```bash
+npm ci          # install all workspaces (backend, frontend, infra)
+npm test        # vitest: 91 passing / 1 skipped across node + jsdom projects
+npm run lint    # eslint across the monorepo
+```
+
+`npm test` includes the headline end-to-end proof
+[`tests/e2e/verification.test.ts`](tests/e2e/verification.test.ts): it wires the real
+orchestrator to the real evidence verifier and asserts every cited fact round-trips
+to its source — with a negative control proving a tampered citation is caught. (The 1
+skipped test is a live College Scorecard integration test, gated on a network/API key.)
+
+Per-workspace typechecks (also run in CI) — there is no project-wide `tsc`:
+
+```bash
+npx tsc -p backend/tsconfig.json --noEmit
+npx tsc -p frontend/tsconfig.json --noEmit
+npx tsc -p infra/tsconfig.json --noEmit
+npx tsc -p tests/tsconfig.json --noEmit   # typechecks the cross-cutting e2e tests
+```
+
+Run the frontend Decision Viewer dev server, pointing it at an API base URL:
+
+```bash
+VITE_API_URL=http://localhost:3000 npm run -w @decision-architect/frontend dev
+```
+
+### Deploy (POC)
+
+The stack reads two SSM parameters. Set them first (replace the placeholders):
+
+```bash
+aws ssm put-parameter --name /decision-architect/model-id \
+  --type String --overwrite --value "anthropic.claude-opus-4-8"   # your Bedrock model id
+aws ssm put-parameter --name /decision-architect/data-gov-api-key \
+  --type String --overwrite --value "<your-data-gov-api-key>"
+```
+
+> **Security note:** in this POC the data.gov API key is stored as a plain `String`
+> parameter (a placeholder). Production should use a `SecureString` parameter or
+> AWS Secrets Manager instead.
+
+Then synth/deploy with the CDK:
+
+```bash
+cd infra && npx cdk deploy
+```
+
+The stack emits an **`ApiUrl`** CfnOutput — that HTTP API base is the value to use for
+the frontend's `VITE_API_URL`.
+
+### How the verifiability guarantee is proven
+
+The product's central claim — *zero hallucinated evidence* — is proven end-to-end by
+[`tests/e2e/verification.test.ts`](tests/e2e/verification.test.ts), which runs the real
+pipeline and then re-fetches each cited fact's source. The guard itself lives in
+[`backend/src/domain/verifyEvidence.ts`](backend/src/domain/verifyEvidence.ts):
+`verifyEvidence(record, fetchActual)` re-fetches every cited value and returns
+`ok: false` with the offending field the moment a citation diverges from its source.
 
 ## Repository layout
 
