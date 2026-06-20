@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 
 import {
   runDecision,
+  type ConversationMessage,
   type DecisionQuestion,
   type InvokeModel,
   type LookupResult,
@@ -30,15 +31,23 @@ import {
  * (`verifyEvidence`) with no network or AWS — only an in-memory College
  * Scorecard fixture. The crucial property it proves is a genuine round-trip:
  * every cited fact ORIGINATES from `deps.lookup` (which reads the fixture), the
- * scripted "honest" model copies those looked-up values faithfully into the
- * submit_decision draft, and `verifyEvidence` then re-fetches the SAME fixture
- * to confirm each citation. Because the citation and the re-fetch both flow from
- * one source of truth, a pass means provenance is real — not a tautology baked
- * into the assertions.
+ * orchestrator transports those values into the conversation as a tool-result
+ * payload, and the scripted "honest" model builds its submit_decision draft by
+ * READING THOSE RECEIVED tool-result values back out of the conversation
+ * `messages` — not by re-deriving them from the fixture. `verifyEvidence` then
+ * re-fetches the SAME fixture to confirm each citation. Because the model cites
+ * exactly what the orchestrator fed it, the test exercises the full transport
+ * path (fixture → deps.lookup → orchestrator → tool-result content → model
+ * reads it → cites it → verifier re-checks): a serialization bug in how the
+ * orchestrator packs `result.fields` into tool-result content would surface as a
+ * verification failure, not hide behind a second fixture read.
  *
- * The negative control tampers one cited value AFTER the record is produced and
- * shows the guard catches it — proving the verifier actually rejects fabricated
- * evidence end-to-end.
+ * Negative controls:
+ *  - An IN-FLIGHT dishonest model fabricates a value THROUGH the real loop and
+ *    the verifier catches it — proving the live pipeline rejects a hallucinating
+ *    model, not just post-hoc edits.
+ *  - A POST-HOC tamper edits one cited value after the record is produced and
+ *    shows the guard still catches it.
  */
 
 type FieldLabel = keyof typeof SCORECARD_FIELDS;
@@ -98,14 +107,55 @@ function lookupFromFixture(schoolId: string): LookupResult {
 }
 
 /**
- * Build the evidence array an HONEST model would cite, taking each value
- * FAITHFULLY from what the lookup returned for the school (including null).
+ * The shape the orchestrator packs each lookup tool-result `content` into. This
+ * MUST mirror what `runDecision` writes (`{ schoolId, fields }`) so the scripted
+ * model parses it back exactly as the orchestrator serialized it.
  */
-function honestEvidence(schoolId: string) {
-  const { fields } = lookupFromFixture(schoolId);
+interface LookupToolResultContent {
+  schoolId: string;
+  fields: Record<string, ScorecardValue>;
+}
+
+/**
+ * Reconstructs the per-school looked-up fields the orchestrator transported into
+ * the conversation. Walks the conversation `messages` (exactly what the
+ * orchestrator hands the model on the submit turn), reading the tool-result
+ * payloads the orchestrator built from `deps.lookup` — NOT the fixture. A bug in
+ * how the orchestrator serializes `result.fields` into tool-result content would
+ * therefore change what this returns, and the citations built from it.
+ */
+function receivedFieldsFromConversation(
+  messages: ConversationMessage[],
+): Record<string, Record<string, ScorecardValue>> {
+  const received: Record<string, Record<string, ScorecardValue>> = {};
+  for (const message of messages) {
+    for (const tr of message.toolResults ?? []) {
+      const content = tr.content as Partial<LookupToolResultContent>;
+      if (
+        content &&
+        typeof content.schoolId === "string" &&
+        content.fields &&
+        typeof content.fields === "object"
+      ) {
+        received[content.schoolId] = content.fields;
+      }
+    }
+  }
+  return received;
+}
+
+/**
+ * Build the evidence array a model cites, taking each value FAITHFULLY from the
+ * tool-result `fields` the orchestrator delivered for the school (including
+ * null). The values come from the conversation, not a second fixture read.
+ */
+function evidenceFromReceived(
+  schoolId: string,
+  receivedFields: Record<string, ScorecardValue>,
+) {
   return FIELD_LABELS.map((label) => ({
     field: label,
-    value: fields[label],
+    value: receivedFields[label],
     source: {
       schoolId,
       scorecardField: label,
@@ -115,12 +165,15 @@ function honestEvidence(schoolId: string) {
   }));
 }
 
-function honestOption(schoolId: string, optionConfidence: number) {
-  const fixture = SCORECARD_FIXTURE[schoolId];
+function optionFromReceived(
+  schoolId: string,
+  receivedFields: Record<string, ScorecardValue>,
+  optionConfidence: number,
+) {
   return {
     schoolId,
-    schoolName: fixture.schoolName as string,
-    evidence: honestEvidence(schoolId),
+    schoolName: receivedFields.schoolName as string,
+    evidence: evidenceFromReceived(schoolId, receivedFields),
     pros: ["affordable", "strong outcomes"],
     cons: schoolId === SCHOOL_B ? ["admission rate not reported"] : [],
     optionConfidence,
@@ -128,15 +181,29 @@ function honestOption(schoolId: string, optionConfidence: number) {
 }
 
 /**
- * The honest submit_decision draft: options built straight from the fixture via
- * the same lookup shape, chosen school picked among the two candidates.
+ * Builds the submit_decision draft from values RECEIVED in the conversation.
+ * `mutate` lets a dishonest model fabricate a value before submitting.
  */
-function honestDraft(chosenId: string) {
+function buildDraftFromReceived(
+  chosenId: string,
+  received: Record<string, Record<string, ScorecardValue>>,
+  mutate?: (draft: ReturnType<typeof draftShape>) => void,
+) {
+  const draft = draftShape(received);
+  mutate?.(draft);
+  draft.chosen.schoolId = chosenId;
+  return draft;
+}
+
+function draftShape(received: Record<string, Record<string, ScorecardValue>>) {
   return {
     question: QUESTION,
-    options: [honestOption(SCHOOL_A, 0.85), honestOption(SCHOOL_B, 0.8)],
+    options: [
+      optionFromReceived(SCHOOL_A, received[SCHOOL_A], 0.85),
+      optionFromReceived(SCHOOL_B, received[SCHOOL_B], 0.8),
+    ],
     chosen: {
-      schoolId: chosenId,
+      schoolId: SCHOOL_A,
       rationale: "Lower net price within budget with strong graduation rate.",
     },
     // Deliberately wrong: the server recomputes dataCompleteness.
@@ -144,33 +211,47 @@ function honestDraft(chosenId: string) {
   };
 }
 
-/** A scripted invokeModel that returns the given responses in order. */
-function scriptedInvoke(responses: ModelResponse[]): InvokeModel {
-  let i = 0;
-  return async () => {
-    if (i >= responses.length) {
-      throw new Error(`scriptedInvoke ran out of responses at call ${i + 1}`);
-    }
-    return responses[i++];
-  };
-}
+/**
+ * A scripted, TRANSPORT-FAITHFUL model. Turn 1 (no tool results yet): request a
+ * lookup of every candidate. Subsequent turn (tool results present): build the
+ * submit_decision draft FROM the received tool-result values, optionally
+ * mutating one value to model a dishonest/hallucinating agent.
+ */
+function scriptedModel(
+  chosenId: string,
+  mutate?: (draft: ReturnType<typeof draftShape>) => void,
+): InvokeModel {
+  return async (messages: ConversationMessage[]): Promise<ModelResponse> => {
+    const received = receivedFieldsFromConversation(messages);
 
-function makeDeps(): RunDecisionDeps {
-  return {
-    // Turn 1: look up both schools. Turn 2: submit an honest decision.
-    invokeModel: scriptedInvoke([
-      {
+    // No tool results delivered yet -> first turn: gather evidence.
+    if (Object.keys(received).length === 0) {
+      return {
         toolCalls: [
           { toolUseId: "t1", name: "scorecard_lookup", input: { schoolId: SCHOOL_A } },
           { toolUseId: "t2", name: "scorecard_lookup", input: { schoolId: SCHOOL_B } },
         ],
-      },
-      {
-        toolCalls: [
-          { toolUseId: "t3", name: "submit_decision", input: honestDraft(SCHOOL_A) },
-        ],
-      },
-    ]),
+      };
+    }
+
+    // Tool results are in the conversation -> submit, citing received values.
+    return {
+      toolCalls: [
+        {
+          toolUseId: "t3",
+          name: "submit_decision",
+          input: buildDraftFromReceived(chosenId, received, mutate),
+        },
+      ],
+    };
+  };
+}
+
+function makeDeps(
+  invokeModel: InvokeModel = scriptedModel(SCHOOL_A),
+): RunDecisionDeps {
+  return {
+    invokeModel,
     // Evidence ORIGINATES here: the model only ever sees fixture values.
     lookup: async (schoolId: string) => lookupFromFixture(schoolId),
     now: () => new Date("2026-06-19T12:00:00.000Z"),
@@ -233,6 +314,38 @@ describe("e2e: zero hallucinated evidence", () => {
 
     const result = await verifyEvidence(record, fetchActual);
     expect(result.ok).toBe(true);
+  });
+
+  it("NEGATIVE CONTROL (in-flight): a dishonest model fabricating a value through the real loop is caught", async () => {
+    // A dishonest model runs the REAL runDecision loop but, when building its
+    // submit_decision draft from the received tool-result values, overwrites one
+    // citation with a fabricated number that differs from the fixture.
+    const fabricated = 12345;
+    expect(fabricated).not.toBe(SCORECARD_FIXTURE[SCHOOL_A].netPrice);
+
+    const dishonest = scriptedModel(SCHOOL_A, (draft) => {
+      const option = draft.options.find((o) => o.schoolId === SCHOOL_A)!;
+      const item = option.evidence.find((e) => e.field === "netPrice")!;
+      item.value = fabricated;
+    });
+
+    const { record } = await runDecision(QUESTION, makeDeps(dishonest));
+
+    // The fabricated value really made it into the produced record...
+    const citedNetPrice = record.options
+      .find((o) => o.schoolId === SCHOOL_A)
+      ?.evidence.find((e) => e.field === "netPrice")?.value;
+    expect(citedNetPrice).toBe(fabricated);
+
+    // ...and the verifier, re-fetching the fixture, catches it in flight.
+    const result = await verifyEvidence(record, fetchActual);
+    expect(result.ok).toBe(false);
+    expect(result.mismatches).toContainEqual({
+      schoolId: SCHOOL_A,
+      scorecardField: "netPrice",
+      cited: fabricated,
+      actual: SCORECARD_FIXTURE[SCHOOL_A].netPrice,
+    });
   });
 
   it("NEGATIVE CONTROL: tampering one cited value is caught as a mismatch", async () => {
