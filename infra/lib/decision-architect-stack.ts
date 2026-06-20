@@ -186,6 +186,9 @@ export class DecisionArchitectStack extends Stack {
     createDecisionFn.addToRolePolicy(
       new iam.PolicyStatement({
         effect: iam.Effect.ALLOW,
+        // The model segment of the ARN is intentionally wildcarded: MODEL_ID is
+        // config-driven (SSM/synth-time token) and inference-profile ids vary by
+        // region — while the action stays scoped to exactly `bedrock:InvokeModel`.
         actions: ["bedrock:InvokeModel"],
         resources: [
           // Foundation models are account-less in their ARN.
@@ -205,6 +208,8 @@ export class DecisionArchitectStack extends Stack {
     // ---------------------------------------------------------------------
     // API Gateway HTTP API (v2): POST /decisions, GET /decisions/{id}.
     // ---------------------------------------------------------------------
+    // This POC API is intentionally unauthenticated; production would add a
+    // JWT/Cognito authorizer + throttling/usage plan.
     const httpApi = new apigwv2.HttpApi(this, "DecisionApi", {
       description: "Decision Architect HTTP API",
     });
