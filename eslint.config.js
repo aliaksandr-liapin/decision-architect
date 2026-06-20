@@ -5,6 +5,7 @@ module.exports = tseslint.config(
   {
     ignores: [
       "**/dist/**",
+      "**/cdk.out/**",
       "**/node_modules/**",
       "**/*.d.ts",
       "eslint.config.js",
