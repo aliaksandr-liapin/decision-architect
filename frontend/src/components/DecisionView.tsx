@@ -9,7 +9,6 @@ export interface DecisionViewProps {
 }
 
 function formatValue(value: EvidenceItem["value"]): string {
-  if (value === null) return "";
   return String(value);
 }
 
