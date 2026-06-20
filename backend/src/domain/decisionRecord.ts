@@ -13,6 +13,16 @@ export const EvidenceItemSchema = z.object({
   asOf: z.string(),
 });
 
+export const QuestionSchema = z.object({
+  studentProfile: z.object({
+    budgetUsd: z.number().nonnegative(),
+    intendedMajor: z.string(),
+    stateResidence: z.string(),
+    admissionRealism: z.enum(["reach", "match", "safety"]),
+  }),
+  candidateSchoolIds: z.array(z.string()).min(1),
+});
+
 export const OptionSchema = z.object({
   schoolId: z.string(),
   schoolName: z.string(),
@@ -26,15 +36,7 @@ export const DecisionRecordSchema = z
   .object({
     decisionId: z.string().uuid(),
     timestamp: z.string().datetime(),
-    question: z.object({
-      studentProfile: z.object({
-        budgetUsd: z.number().nonnegative(),
-        intendedMajor: z.string(),
-        stateResidence: z.string(),
-        admissionRealism: z.enum(["reach", "match", "safety"]),
-      }),
-      candidateSchoolIds: z.array(z.string()).min(1),
-    }),
+    question: QuestionSchema,
     options: z.array(OptionSchema).min(1),
     chosen: z.object({ schoolId: z.string(), rationale: z.string() }),
     overallConfidence: z.object({
@@ -50,3 +52,4 @@ export const DecisionRecordSchema = z
 
 export type DecisionRecord = z.infer<typeof DecisionRecordSchema>;
 export type EvidenceItem = z.infer<typeof EvidenceItemSchema>;
+export type Question = z.infer<typeof QuestionSchema>;
