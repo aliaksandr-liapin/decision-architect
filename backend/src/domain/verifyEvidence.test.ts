@@ -179,4 +179,95 @@ describe("verifyEvidence", () => {
     expect(result.ok).toBe(true);
     expect(result.checked).toBe(2);
   });
+
+  // Regression guards for the false-negative path: a `?? null` (or any
+  // falsy-coercion) mistake applied to the *cited* value would turn a
+  // legitimate `0`/`""` into `null`, silently masking a hallucination.
+  // These lock in that only the *actual* value is null-coalesced.
+
+  it("treats cited 0 matching actual 0 as a match (legitimate zero not coerced to null)", async () => {
+    const record = recordWithEvidence([
+      { schoolId: "s1", evidence: [evidence("s1", "f1", 0)] },
+    ]);
+    const fetchActual: SourceFetcher = async () => ({ f1: 0 });
+
+    const result = await verifyEvidence(record, fetchActual);
+
+    expect(result.ok).toBe(true);
+    expect(result.mismatches).toEqual([]);
+  });
+
+  it("flags a mismatch when cited 0 is claimed against an absent source (zero is not a free pass)", async () => {
+    const record = recordWithEvidence([
+      { schoolId: "s1", evidence: [evidence("s1", "f1", 0)] },
+    ]);
+    const fetchActual: SourceFetcher = async () => ({}); // f1 absent
+
+    const result = await verifyEvidence(record, fetchActual);
+
+    expect(result.ok).toBe(false);
+    expect(result.mismatches).toHaveLength(1);
+    expect(result.mismatches[0]).toEqual({
+      schoolId: "s1",
+      scorecardField: "f1",
+      cited: 0,
+      actual: null,
+    });
+  });
+
+  it("treats cited empty string matching actual empty string as a match", async () => {
+    const record = recordWithEvidence([
+      { schoolId: "s1", evidence: [evidence("s1", "f1", "")] },
+    ]);
+    const fetchActual: SourceFetcher = async () => ({ f1: "" });
+
+    const result = await verifyEvidence(record, fetchActual);
+
+    expect(result.ok).toBe(true);
+    expect(result.mismatches).toEqual([]);
+  });
+
+  it("flags a mismatch when cited empty string is claimed against an absent source", async () => {
+    const record = recordWithEvidence([
+      { schoolId: "s1", evidence: [evidence("s1", "f1", "")] },
+    ]);
+    const fetchActual: SourceFetcher = async () => ({}); // f1 absent
+
+    const result = await verifyEvidence(record, fetchActual);
+
+    expect(result.ok).toBe(false);
+    expect(result.mismatches).toHaveLength(1);
+    expect(result.mismatches[0]).toEqual({
+      schoolId: "s1",
+      scorecardField: "f1",
+      cited: "",
+      actual: null,
+    });
+  });
+
+  it("keys the source fetch off evidence.source.schoolId, not the option id", async () => {
+    // The option lives under one id, but its evidence claims provenance from a
+    // *different* school. Verification must fetch the cited source, otherwise it
+    // would compare against the wrong school's data — a provenance bug.
+    const optionId = "option-school";
+    const sourceSchoolId = "source-school";
+    const record = recordWithEvidence([
+      {
+        schoolId: optionId,
+        evidence: [evidence(sourceSchoolId, "f1", 100)],
+      },
+    ]);
+    const fetchActual = vi.fn<SourceFetcher>(async () => ({ f1: 100 }));
+
+    const result = await verifyEvidence(record, fetchActual);
+
+    expect(fetchActual).toHaveBeenCalledTimes(1);
+    expect(fetchActual).toHaveBeenCalledWith(sourceSchoolId);
+    expect(fetchActual).not.toHaveBeenCalledWith(optionId);
+    expect(result.ok).toBe(true);
+    expect(result.mismatches).toEqual([]);
+    expect(result.mismatches).not.toContainEqual(
+      expect.objectContaining({ schoolId: optionId }),
+    );
+  });
 });

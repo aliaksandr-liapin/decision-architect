@@ -50,6 +50,11 @@ function valuesMatch(
  * The source fetcher is called at most once per distinct evidence schoolId
  * (deduped), keyed off `evidence.source.schoolId` since that is the provenance
  * claim being verified. An absent source field is treated as `null`.
+ *
+ * Errors thrown by `fetchActual` propagate (fail-closed) and must NOT be
+ * caught here and treated as a data gap: swallowing a fetch failure would let
+ * unverified evidence pass, creating a false negative (a hallucination slips
+ * through as "ok").
  */
 export async function verifyEvidence(
   record: DecisionRecord,
