@@ -252,3 +252,57 @@ describe("runDecision — retry path", () => {
     expect(invokeModel).toHaveBeenCalledTimes(3);
   });
 });
+
+describe("runDecision — throw paths", () => {
+  it("throws when a scorecard_lookup call lacks a string schoolId", async () => {
+    const invokeModel = scriptedInvoke([
+      {
+        toolCalls: [
+          { toolUseId: "t1", name: "scorecard_lookup", input: { foo: "bar" } },
+        ],
+      },
+    ]);
+    await expect(
+      runDecision(QUESTION, makeDeps({ invokeModel })),
+    ).rejects.toThrow(/without a string schoolId/i);
+  });
+
+  it("throws when a turn has no actionable tool calls", async () => {
+    const invokeModel = scriptedInvoke([
+      // Empty toolCalls AND an unknown tool name — neither is actionable.
+      { toolCalls: [{ toolUseId: "t1", name: "totally_unknown_tool", input: {} }] },
+    ]);
+    await expect(
+      runDecision(QUESTION, makeDeps({ invokeModel })),
+    ).rejects.toThrow(/no actionable tool calls/i);
+  });
+});
+
+describe("runDecision — mixed-turn precedence", () => {
+  it("finalizes when a turn has BOTH submit_decision and scorecard_lookup (submit wins)", async () => {
+    // A single turn returns a valid submit_decision plus a stray lookup for a
+    // school NOT in the question. submit_decision must take precedence: the
+    // lookup is ignored entirely.
+    const invokeModel = scriptedInvoke([
+      {
+        toolCalls: [
+          { toolUseId: "t1", name: "submit_decision", input: validDraft("110635") },
+          { toolUseId: "t2", name: "scorecard_lookup", input: { schoolId: "999999" } },
+        ],
+      },
+    ]);
+    const lookup = vi.fn(
+      async (schoolId: string): Promise<LookupResult> => ({
+        fields: fullFields(18000),
+        raw: { schoolId },
+      }),
+    );
+    const { record } = await runDecision(QUESTION, makeDeps({ invokeModel, lookup }));
+
+    expect(DecisionRecordSchema.safeParse(record).success).toBe(true);
+    expect(record.chosen.schoolId).toBe("110635");
+    // The stray lookup was ignored — lookup never ran for "999999".
+    expect(lookup).not.toHaveBeenCalledWith("999999");
+    expect(lookup).not.toHaveBeenCalled();
+  });
+});
