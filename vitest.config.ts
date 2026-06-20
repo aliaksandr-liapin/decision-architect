@@ -1,11 +1,10 @@
 import { defineConfig } from "vitest/config";
 
+// Project-level settings live in vitest.workspace.ts, which defines two
+// environments (node for backend/infra, jsdom for the frontend). This root
+// config holds only shared defaults.
 export default defineConfig({
   test: {
-    globals: false,
-    environment: "node",
-    include: ["**/*.test.ts"],
-    // Phase 0 has no tests yet (TDD adds them later); don't fail the run.
     passWithNoTests: true,
   },
 });
