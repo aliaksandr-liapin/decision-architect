@@ -1,0 +1,15 @@
+{
+  "extends": "../tsconfig.base.json",
+  "compilerOptions": {
+    // CDK + tsx run as CommonJS-friendly Node modules. The repo base uses ESM
+    // `moduleResolution: Bundler`, which trips over aws-cdk-lib's package
+    // exports under tsx; NodeNext resolves aws-cdk-lib submodule imports
+    // cleanly while still type-checking against the same strict base.
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "types": ["node"],
+    "noEmit": true,
+    "declaration": false
+  },
+  "include": ["bin/**/*.ts", "lib/**/*.ts", "test/**/*.ts"]
+}
