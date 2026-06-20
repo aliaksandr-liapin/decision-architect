@@ -1,0 +1,17 @@
+{
+  "name": "decision-architect",
+  "private": true,
+  "workspaces": ["backend", "frontend", "infra"],
+  "scripts": {
+    "test": "vitest run",
+    "lint": "eslint . --ext .ts,.tsx",
+    "build": "npm run -ws --if-present build"
+  },
+  "devDependencies": {
+    "typescript": "^5.5.0",
+    "vitest": "^2.0.0",
+    "eslint": "^9.0.0",
+    "@typescript-eslint/parser": "^8.0.0",
+    "@typescript-eslint/eslint-plugin": "^8.0.0"
+  }
+}
