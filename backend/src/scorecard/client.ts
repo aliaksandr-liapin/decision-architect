@@ -6,6 +6,20 @@ const DEFAULT_BASE_URL =
 /** Evidence value union, matching the domain's EvidenceItem value type. */
 type ScorecardValue = number | string | null;
 
+/**
+ * String sentinels the live College Scorecard API returns for
+ * suppressed/unavailable values. These are NOT real evidence and must be
+ * treated as data gaps (`null`) so a missing datum never masquerades as a fact.
+ */
+const NULL_SENTINELS = new Set(["NULL", "PrivacySuppressed", ""]);
+
+/** Coerces string null-sentinels to `null`; passes through real values. */
+const normalizeValue = (value: unknown): ScorecardValue => {
+  if (value === undefined || value === null) return null;
+  if (typeof value === "string" && NULL_SENTINELS.has(value)) return null;
+  return value as ScorecardValue;
+};
+
 export interface ScorecardLookupOptions {
   apiKey: string;
   baseUrl?: string;
@@ -21,8 +35,10 @@ export interface ScorecardLookupResult {
  * Looks up a single school in the U.S. Dept. of Education College Scorecard API
  * and maps the requested field paths to human-readable evidence labels.
  *
- * Missing fields are returned as `null` (never throws on data gaps). A non-OK
- * HTTP response throws an error naming the school id and status code.
+ * Missing fields — including the API's string null-sentinels (`"NULL"`,
+ * `"PrivacySuppressed"`, `""`) — are returned as `null` (never throws on data
+ * gaps). Any failure (non-OK HTTP status, network error, or malformed JSON)
+ * throws an error labeled with the school id and the underlying cause.
  */
 export async function scorecardLookup(
   schoolId: string,
@@ -38,25 +54,26 @@ export async function scorecardLookup(
   });
   const url = `${baseUrl}?${params.toString()}`;
 
-  const res = await fetch(url);
-  if (!res.ok) {
-    throw new Error(
-      `Scorecard lookup failed for ${schoolId}: HTTP ${res.status}`,
-    );
+  let result: Record<string, unknown> | null;
+  try {
+    const res = await fetch(url);
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status}`);
+    }
+    const body = (await res.json()) as { results?: unknown[] };
+    result = (body.results?.[0] ?? null) as Record<string, unknown> | null;
+  } catch (cause) {
+    const message = cause instanceof Error ? cause.message : String(cause);
+    throw new Error(`Scorecard lookup failed for ${schoolId}: ${message}`);
   }
 
-  const body = (await res.json()) as { results?: unknown[] };
-  const result = (body.results?.[0] ?? null) as Record<string, unknown> | null;
   const source = result ?? {};
-
   const fields = {} as Record<keyof typeof SCORECARD_FIELDS, ScorecardValue>;
   for (const label of Object.keys(SCORECARD_FIELDS) as Array<
     keyof typeof SCORECARD_FIELDS
   >) {
     const path = SCORECARD_FIELDS[label];
-    const value = source[path];
-    fields[label] =
-      value === undefined ? null : (value as ScorecardValue);
+    fields[label] = normalizeValue(source[path]);
   }
 
   return { schoolId, fields, raw: result };

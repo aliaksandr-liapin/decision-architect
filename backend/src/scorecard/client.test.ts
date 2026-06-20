@@ -57,6 +57,30 @@ describe("scorecardLookup", () => {
     });
   });
 
+  it("coerces string null-sentinels (PrivacySuppressed/NULL/empty) to null", async () => {
+    const result = {
+      "latest.cost.avg_net_price.public": "PrivacySuppressed",
+      "latest.completion.completion_rate_4yr_150nt": "NULL",
+      "latest.admissions.admission_rate.overall": "",
+      "latest.earnings.10_yrs_after_entry.median": 75000,
+      "school.name": "Suppressed U",
+    };
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(okResponse({ results: [result] }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const out = await scorecardLookup("110635", { apiKey: "test-key" });
+
+    expect(out.fields).toEqual({
+      netPrice: null,
+      gradRate: null,
+      admissionRate: null,
+      medianEarnings: 75000,
+      schoolName: "Suppressed U",
+    });
+  });
+
   it("maps all fields to null when results is empty", async () => {
     const fetchMock = vi.fn().mockResolvedValue(okResponse({ results: [] }));
     vi.stubGlobal("fetch", fetchMock);
@@ -82,6 +106,32 @@ describe("scorecardLookup", () => {
     await expect(
       scorecardLookup("110635", { apiKey: "test-key" }),
     ).rejects.toThrow(/scorecard.*500/i);
+  });
+
+  it("rethrows a labeled error when fetch rejects (network failure)", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockRejectedValue(new Error("getaddrinfo ENOTFOUND api.data.gov"));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(
+      scorecardLookup("110635", { apiKey: "test-key" }),
+    ).rejects.toThrow(/scorecard lookup failed for/i);
+  });
+
+  it("rethrows a labeled error when the body is not valid JSON", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => {
+        throw new SyntaxError("Unexpected token < in JSON at position 0");
+      },
+    } as unknown as Response);
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(
+      scorecardLookup("110635", { apiKey: "test-key" }),
+    ).rejects.toThrow(/scorecard lookup failed for/i);
   });
 
   it("requests a URL containing the id, api_key, and comma-joined field paths", async () => {
