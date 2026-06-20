@@ -45,6 +45,9 @@ jobs:
       - name: Typecheck (infra)
         run: npx tsc -p infra/tsconfig.json --noEmit
 
+      - name: Typecheck (tests)
+        run: npx tsc -p tests/tsconfig.json --noEmit
+
       - name: Test
         run: npm test
 

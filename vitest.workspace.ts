@@ -10,7 +10,11 @@ export default defineWorkspace([
       name: "node",
       globals: false,
       environment: "node",
-      include: ["backend/**/*.test.ts", "infra/**/*.test.ts"],
+      include: [
+        "backend/**/*.test.ts",
+        "infra/**/*.test.ts",
+        "tests/**/*.test.ts",
+      ],
       passWithNoTests: true,
     },
   },
