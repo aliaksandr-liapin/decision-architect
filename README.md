@@ -57,7 +57,7 @@ Fully serverless, Infrastructure-as-Code via **AWS CDK (TypeScript)**. See
 
 ```bash
 npm ci          # install all workspaces (backend, frontend, infra)
-npm test        # vitest: 91 passing / 1 skipped across node + jsdom projects
+npm test        # vitest: 94 passing / 1 skipped across node + jsdom projects
 npm run lint    # eslint across the monorepo
 ```
 
@@ -75,6 +75,12 @@ npx tsc -p frontend/tsconfig.json --noEmit
 npx tsc -p infra/tsconfig.json --noEmit
 npx tsc -p tests/tsconfig.json --noEmit   # typechecks the cross-cutting e2e tests
 ```
+
+> **`npm audit` note:** the 6 findings are confined to dev/build tooling
+> (vite/vitest/esbuild) plus the `uuid` package, none of which reach the deployed
+> Lambda runtime — the handlers use Node-20's built-in `node:crypto`
+> `randomUUID()` (the `uuid` dep is unused at runtime) and the AWS SDK is
+> Node-20-provided and externalized from the bundle.
 
 Run the frontend Decision Viewer dev server, pointing it at an API base URL:
 
