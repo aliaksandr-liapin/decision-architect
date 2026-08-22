@@ -1,0 +1,13 @@
+{
+  // Typecheck-only project for the cross-cutting end-to-end tests under
+  // `tests/`. They import backend source directly (relative paths), so they
+  // can't live under backend's emit-with-rootDir build; this config exists
+  // purely for `tsc --noEmit` coverage (and CI) without polluting any dist.
+  "extends": "../tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "declaration": false,
+    "types": ["node"]
+  },
+  "include": ["**/*.ts", "../backend/src/**/*.ts"]
+}
